@@ -179,8 +179,60 @@ class OpenModelTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Could not open OrcaSlicer"):
             self.open("camera_cap.stl", "orca", returncode=1)
 
+    def test_linux_uses_the_installed_slicer_and_plate(self):
+        with mock.patch.object(kb.sys, "platform", "linux"), \
+                mock.patch("shutil.which", return_value="/opt/bin/bambu-studio") as which, \
+                mock.patch.object(kb.subprocess, "Popen") as launch:
+            self.assertEqual(kb.open_model("camera_plate.stl", "bambu"), {"opened": "camera_plate.3mf"})
+        which.assert_called_once_with("bambu-studio")
+        launch.assert_called_once_with(["/opt/bin/bambu-studio", str(kb.PRINT / "camera_plate.3mf")])
+
+    def test_windows_finds_apps_under_program_files(self):
+        for app, relative, target in (
+            ("freecad", "FreeCAD 1.0/bin/FreeCAD.exe", "camera_cap.step"),
+            ("bambu", "Bambu Studio/bambu-studio.exe", "camera_cap.stl"),
+            ("orca", "OrcaSlicer/orca-slicer.exe", "camera_cap.stl"),
+            ("prusa", "Prusa3D/PrusaSlicer/prusa-slicer.exe", "camera_cap.stl"),
+        ):
+            with self.subTest(app=app), tempfile.TemporaryDirectory(dir=WORK) as root, \
+                    mock.patch.object(kb.sys, "platform", "win32"), \
+                    mock.patch.dict(kb.os.environ, {"ProgramFiles": root}, clear=True), \
+                    mock.patch.object(kb.subprocess, "Popen") as launch:
+                exe = Path(root) / relative
+                exe.parent.mkdir(parents=True)
+                exe.touch()
+                self.assertEqual(kb.open_model("camera_cap.stl", app), {"opened": target})
+                launch.assert_called_once_with([str(exe), str(kb.PRINT / target)])
+
+    def test_windows_uses_only_absolute_path_entries_for_portable_installs(self):
+        with tempfile.TemporaryDirectory(dir=WORK) as folder, \
+                mock.patch.dict(kb.os.environ, {"PATH": folder}, clear=True):
+            exe = Path(folder) / "bambu-studio.exe"
+            exe.touch()
+            self.assertEqual(kb.windows_executable("bambu"), str(exe))
+            kb.os.environ["PATH"] = "."
+            with mock.patch.object(Path, "is_file", return_value=True):
+                self.assertIsNone(kb.windows_executable("bambu"))
+
+    def test_missing_apps_and_invalid_requests_never_launch(self):
+        with mock.patch.object(kb.sys, "platform", "linux"), mock.patch("shutil.which", return_value=None), \
+                mock.patch.object(kb.subprocess, "Popen") as launch:
+            with self.assertRaisesRegex(ValueError, "Could not open OrcaSlicer"):
+                kb.open_model("camera_cap.stl", "orca")
+            with self.assertRaisesRegex(ValueError, "unknown 3D app"):
+                kb.open_model("camera_cap.stl", "calculator")
+            with self.assertRaisesRegex(ValueError, "unknown model"):
+                kb.open_model("../knowledge/kb.py", "bambu")
+            launch.assert_not_called()
+
+    def test_a_failed_launch_is_reported_to_the_editor(self):
+        with mock.patch.object(kb.sys, "platform", "linux"), mock.patch("shutil.which", return_value="/bin/freecad"), \
+                mock.patch.object(kb.subprocess, "Popen", side_effect=OSError("launch failed")), \
+                self.assertRaisesRegex(ValueError, "Could not open FreeCAD"):
+            kb.open_model("camera_cap.stl", "freecad")
+
     def test_other_systems_get_a_clear_message(self):
-        with mock.patch.object(kb.sys, "platform", "linux"), self.assertRaisesRegex(ValueError, "macOS"):
+        with mock.patch.object(kb.sys, "platform", "other"), self.assertRaisesRegex(ValueError, "macOS"):
             kb.open_model("camera_cap.stl", "bambu")
 
 

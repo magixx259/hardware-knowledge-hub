@@ -9,6 +9,7 @@ hardware/knowledge/deploy.sh): nothing can be saved or rebuilt, and Claude's con
 """
 import json
 import os
+import shutil
 import subprocess
 import sys
 import threading
@@ -178,12 +179,44 @@ MODEL_APPS = {
 }
 
 
+LINUX_COMMANDS = {
+    "bambu": ("bambu-studio", "BambuStudio"),
+    "orca": ("orca-slicer", "OrcaSlicer"),
+    "prusa": ("prusa-slicer",),
+    "freecad": ("freecad", "FreeCAD"),
+}
+WINDOWS_APPS = {
+    "bambu": ("Bambu Studio/bambu-studio.exe",),
+    "orca": ("OrcaSlicer/orca-slicer.exe",),
+    "prusa": ("Prusa3D/PrusaSlicer/prusa-slicer.exe", "PrusaSlicer/prusa-slicer.exe"),
+    "freecad": ("FreeCAD*/bin/FreeCAD.exe",),
+}
+
+
+def windows_executable(app):
+    """Look in normal install folders first, then on PATH for portable installs."""
+    for folder in ("ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"):
+        root = Path(os.environ.get(folder, ""))
+        if not root.is_absolute():
+            continue
+        if folder == "LOCALAPPDATA":
+            root = root / "Programs"
+        for pattern in WINDOWS_APPS[app]:
+            for path in root.glob(pattern):
+                if path.is_file():
+                    return str(path)
+    filename = Path(WINDOWS_APPS[app][0]).name
+    for folder in os.get_exec_path():
+        path = Path(folder) / filename
+        if path.is_absolute() and path.is_file():
+            return str(path)
+    return None
+
+
 def open_model(name, app):
-    """Open a finished print in an allowlisted macOS app."""
+    """Open a finished print in an allowlisted desktop app."""
     if app not in MODEL_APPS:
         raise ValueError("unknown 3D app")
-    if sys.platform != "darwin":
-        raise ValueError("Opening 3D apps from the hub requires macOS. Open the file from hardware/print instead.")
     root = PRINT.resolve()
     stl = (root / Path(name).name).resolve()
     if stl.parent != root or stl.suffix != ".stl" or not stl.is_file():
@@ -192,9 +225,27 @@ def open_model(name, app):
     application, formats = MODEL_APPS[app]
     candidates = (stl.with_suffix(suffix).resolve() for suffix in formats)
     target = next((path for path in candidates if path.parent == root and path.is_file()), stl)
-    result = subprocess.run(["open", "-a", application, str(target)], capture_output=True, text=True, check=False)
-    if result.returncode:
-        raise ValueError(f"Could not open {application}. " + (result.stderr.strip() or "Check that the app is installed."))
+    error = f"Could not open {application}. "
+    if sys.platform == "darwin":
+        result = subprocess.run(["open", "-a", application, str(target)], capture_output=True, text=True, check=False)
+        if result.returncode:
+            raise ValueError(error + (result.stderr.strip() or "Check that the app is installed."))
+        return {"opened": target.name}
+    if sys.platform == "linux":
+        paths = (shutil.which(command) for command in LINUX_COMMANDS[app])
+        executable = next((path for path in paths if path), None)
+    elif sys.platform == "win32":
+        executable = windows_executable(app)
+    else:
+        raise ValueError("Opening 3D apps requires macOS, Linux or Windows. Open the file from hardware/print instead.")
+    if not executable:
+        raise ValueError(error + "Check that the app is installed and on PATH.")
+    try:
+        process = subprocess.Popen([executable, str(target)])
+    except OSError as exc:
+        raise ValueError(error + str(exc)) from exc
+    # Let the editor reply without waiting for the user to close the app.
+    threading.Thread(target=process.wait, daemon=True).start()
     return {"opened": target.name}
 
 
