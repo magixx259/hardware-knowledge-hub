@@ -31,7 +31,8 @@ You can ask the next question in a fresh chat. The project folder carries the me
 
 ## From the 3D view to your slicer
 
-In the local editor on macOS, select a finished print in **3D Parts**, choose an app, and click **Open model**. The app needs to be installed.
+In the local editor on macOS, Linux or Windows, select a finished print in **3D Parts**, choose an app, and click **Open model**. The app needs to be installed.
+On Linux, put the app's command on your `PATH`. On Windows, the editor checks the usual installation folders, then `PATH` for portable installs.
 
 | Application | File opened |
 |---|---|
